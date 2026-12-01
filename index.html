@@ -1,0 +1,619 @@
+<!DOCTYPE html>
+<html lang="fr">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+  <title>Pendule inversé sur chariot — Simulation RK4 &amp; Commande PID</title>
+  <style>
+    :root {
+      --bg: #0f172a;
+      --panel: #1e293b;
+      --panel-2: #0b1220;
+      --text: #f8fafc;
+      --muted: #94a3b8;
+      --accent: #38bdf8;
+      --accent-2: #22c55e;
+      --danger: #f43f5e;
+      --warn: #f59e0b;
+      --border: #334155;
+    }
+
+    * { box-sizing: border-box; margin: 0; padding: 0; }
+
+    body {
+      background: var(--bg);
+      color: var(--text);
+      font-family: -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, sans-serif;
+      padding: 20px;
+      line-height: 1.45;
+    }
+
+    .container {
+      max-width: 1180px;
+      margin: 0 auto;
+    }
+
+    header {
+      display: flex;
+      flex-wrap: wrap;
+      justify-content: space-between;
+      align-items: baseline;
+      gap: 12px;
+      margin-bottom: 16px;
+    }
+
+    header h1 {
+      font-size: 1.35rem;
+      font-weight: 700;
+      color: var(--text);
+    }
+
+    header p {
+      font-size: 0.9rem;
+      color: var(--muted);
+    }
+
+    .grid {
+      display: grid;
+      grid-template-columns: 1.55fr 1fr;
+      gap: 16px;
+    }
+
+    @media (max-width: 920px) {
+      .grid { grid-template-columns: 1fr; }
+    }
+
+    .card {
+      background: var(--panel);
+      border: 1px solid var(--border);
+      border-radius: 12px;
+      padding: 14px;
+    }
+
+    canvas {
+      display: block;
+      width: 100%;
+      background: var(--panel-2);
+      border-radius: 8px;
+      border: 1px solid #1e293b;
+    }
+
+    .controls-top {
+      display: flex;
+      flex-wrap: wrap;
+      gap: 8px;
+      margin-top: 12px;
+    }
+
+    button {
+      background: #334155;
+      color: var(--text);
+      border: 1px solid #475569;
+      padding: 8px 13px;
+      border-radius: 8px;
+      font-size: 0.86rem;
+      font-weight: 600;
+      cursor: pointer;
+      transition: 0.15s ease;
+    }
+
+    button:hover { background: #475569; }
+
+    button.primary {
+      background: #0284c7;
+      border-color: #38bdf8;
+    }
+
+    button.primary:hover { background: #0369a1; }
+
+    button.warn {
+      background: #b45309;
+      border-color: #f59e0b;
+    }
+
+    button.warn:hover { background: #92400e; }
+
+    button.active-pid {
+      background: #15803d;
+      border-color: #22c55e;
+    }
+
+    .telemetry {
+      display: grid;
+      grid-template-columns: repeat(4, 1fr);
+      gap: 8px;
+      margin-top: 12px;
+    }
+
+    .stat {
+      background: var(--panel-2);
+      border: 1px solid var(--border);
+      border-radius: 8px;
+      padding: 8px 10px;
+    }
+
+    .stat .label {
+      font-size: 0.72rem;
+      color: var(--muted);
+      text-transform: uppercase;
+    }
+
+    .stat .val {
+      font-size: 1rem;
+      font-weight: 700;
+      font-variant-numeric: tabular-nums;
+      margin-top: 2px;
+    }
+
+    .section-title {
+      font-size: 0.95rem;
+      font-weight: 700;
+      margin-bottom: 10px;
+      color: var(--accent);
+    }
+
+    .slider-group {
+      margin-bottom: 12px;
+    }
+
+    .slider-header {
+      display: flex;
+      justify-content: space-between;
+      font-size: 0.86rem;
+      margin-bottom: 4px;
+    }
+
+    .slider-header span.num {
+      font-weight: 700;
+      color: var(--accent);
+      font-variant-numeric: tabular-nums;
+    }
+
+    input[type="range"] {
+      width: 100%;
+      accent-color: var(--accent);
+      cursor: pointer;
+    }
+
+    .plot-wrap {
+      margin-top: 14px;
+    }
+
+    .note {
+      margin-top: 12px;
+      font-size: 0.8rem;
+      color: var(--muted);
+    }
+  </style>
+</head>
+<body>
+  <div class="container">
+    <header>
+      <div>
+        <h1>Pendule inversé sur chariot — Simulation RK4 &amp; Commande PID</h1>
+        <p>Modèle dynamique non linéaire (intégration Runge-Kutta d'ordre 4, &#952; = 0 correspond à la verticale haute)</p>
+      </div>
+    </header>
+
+    <div class="grid">
+      <div class="card">
+        <canvas id="simCanvas" width="720" height="360"></canvas>
+
+        <div class="controls-top">
+          <button id="togglePidBtn" class="active-pid">PID : ACTIVÉ</button>
+          <button id="impulseLeftBtn" class="warn">Perturbation gauche (-18 N)</button>
+          <button id="impulseRightBtn" class="warn">Perturbation droite (+18 N)</button>
+          <button id="pauseBtn">Pause</button>
+          <button id="resetBtn" class="primary">Réinitialiser (&#952;&#8320; = +10,3°)</button>
+        </div>
+
+        <div class="telemetry">
+          <div class="stat">
+            <div class="label">Temps t</div>
+            <div class="val" id="tVal">0,00 s</div>
+          </div>
+          <div class="stat">
+            <div class="label">Angle &#952;</div>
+            <div class="val" id="thVal">+10,3°</div>
+          </div>
+          <div class="stat">
+            <div class="label">Position x</div>
+            <div class="val" id="xVal">0,00 m</div>
+          </div>
+          <div class="stat">
+            <div class="label">Commande u</div>
+            <div class="val" id="uVal">0,0 N</div>
+          </div>
+        </div>
+      </div>
+
+      <div class="card">
+        <div class="section-title">Paramètres du correcteur PID</div>
+
+        <div class="slider-group">
+          <div class="slider-header">
+            <label for="kpSlider">Kp (Gain proportionnel d'angle)</label>
+            <span class="num" id="kpDisp">85.0</span>
+          </div>
+          <input id="kpSlider" type="range" min="0" max="200" step="0.5" value="85.0" />
+        </div>
+
+        <div class="slider-group">
+          <div class="slider-header">
+            <label for="kiSlider">Ki (Gain intégral d'angle)</label>
+            <span class="num" id="kiDisp">12.0</span>
+          </div>
+          <input id="kiSlider" type="range" min="0" max="60" step="0.5" value="12.0" />
+        </div>
+
+        <div class="slider-group">
+          <div class="slider-header">
+            <label for="kdSlider">Kd (Gain dérivé d'angle)</label>
+            <span class="num" id="kdDisp">14.5</span>
+          </div>
+          <input id="kdSlider" type="range" min="0" max="50" step="0.5" value="14.5" />
+        </div>
+
+        <div class="plot-wrap">
+          <div class="section-title">Évolution temporelle de l'angle &#952;(t) (degrés)</div>
+          <canvas id="plotCanvas" width="440" height="190"></canvas>
+        </div>
+
+        <p class="note">
+          Conseil d'essai : Désactivez le PID pour observer l'instabilité en boucle ouverte, puis réactivez-le et appliquez une perturbation pour évaluer le dépassement et le temps de réponse.
+        </p>
+      </div>
+    </div>
+  </div>
+
+  <script>
+    const params = {
+      M: 1.0,      // Masse du chariot (kg)
+      m: 0.2,      // Masse du pendule (kg)
+      l: 0.5,      // Distance au centre de masse (m)
+      I: 0.006,    // Moment d'inertie du pendule (kg*m^2)
+      g: 9.81,     // Accélération de la pesanteur (m/s^2)
+      b: 0.1,      // Coefficient de frottement visqueux (N*s/m)
+      fMax: 35.0,  // Effort de commande maximal (N)
+      xMax: 2.2    // Butée du rail (m)
+    };
+
+    let state = { x: 0.0, xDot: 0.0, th: 0.18, thDot: 0.0 };
+    let simTime = 0.0;
+    let paused = false;
+    let pidEnabled = true;
+
+    let integralErr = 0.0;
+    let prevErr = 0.0;
+    let lastU = 0.0;
+
+    // Impulsion de perturbation (secondes)
+    let impulseForce = 0.0;
+    let impulseTimer = 0.0;
+
+    // Historique angulaire (degrés) pour le tracé temps réel
+    const history = [];
+    const maxHistory = 360;
+
+    const kpSlider = document.getElementById("kpSlider");
+    const kiSlider = document.getElementById("kiSlider");
+    const kdSlider = document.getElementById("kdSlider");
+    const kpDisp = document.getElementById("kpDisp");
+    const kiDisp = document.getElementById("kiDisp");
+    const kdDisp = document.getElementById("kdDisp");
+
+    const togglePidBtn = document.getElementById("togglePidBtn");
+    const impulseLeftBtn = document.getElementById("impulseLeftBtn");
+    const impulseRightBtn = document.getElementById("impulseRightBtn");
+    const pauseBtn = document.getElementById("pauseBtn");
+    const resetBtn = document.getElementById("resetBtn");
+
+    const tVal = document.getElementById("tVal");
+    const thVal = document.getElementById("thVal");
+    const xVal = document.getElementById("xVal");
+    const uVal = document.getElementById("uVal");
+
+    const simCanvas = document.getElementById("simCanvas");
+    const simCtx = simCanvas.getContext("2d");
+    const plotCanvas = document.getElementById("plotCanvas");
+    const plotCtx = plotCanvas.getContext("2d");
+
+    function clamp(v, lo, hi) {
+      return Math.max(lo, Math.min(hi, v));
+    }
+
+    function syncLabels() {
+      kpDisp.textContent = parseFloat(kpSlider.value).toFixed(1);
+      kiDisp.textContent = parseFloat(kiSlider.value).toFixed(1);
+      kdDisp.textContent = parseFloat(kdSlider.value).toFixed(1);
+    }
+
+    [kpSlider, kiSlider, kdSlider].forEach(el => el.addEventListener("input", syncLabels));
+
+    togglePidBtn.addEventListener("click", () => {
+      pidEnabled = !pidEnabled;
+      togglePidBtn.textContent = pidEnabled ? "PID : ACTIVÉ" : "PID : DÉSACTIVÉ";
+      togglePidBtn.className = pidEnabled ? "active-pid" : "";
+      integralErr = 0.0;
+    });
+
+    impulseLeftBtn.addEventListener("click", () => {
+      impulseForce = -18.0;
+      impulseTimer = 0.08;
+    });
+
+    impulseRightBtn.addEventListener("click", () => {
+      impulseForce = 18.0;
+      impulseTimer = 0.08;
+    });
+
+    pauseBtn.addEventListener("click", () => {
+      paused = !paused;
+      pauseBtn.textContent = paused ? "Reprendre" : "Pause";
+    });
+
+    function resetSim() {
+      state = { x: 0.0, xDot: 0.0, th: 0.18, thDot: 0.0 };
+      simTime = 0.0;
+      integralErr = 0.0;
+      prevErr = 0.0;
+      lastU = 0.0;
+      impulseForce = 0.0;
+      impulseTimer = 0.0;
+      history.length = 0;
+    }
+
+    resetBtn.addEventListener("click", resetSim);
+
+    function computeControl(s, dt) {
+      if (!pidEnabled) return 0.0;
+      const kp = parseFloat(kpSlider.value);
+      const ki = parseFloat(kiSlider.value);
+      const kd = parseFloat(kdSlider.value);
+
+      // Convention : theta = 0 correspond à la verticale vers le haut
+      const err = 0.0 - s.th;
+      integralErr = clamp(integralErr + err * dt, -15.0, 15.0);
+      const dErr = (err - prevErr) / dt;
+      prevErr = err;
+
+      const uAngle = kp * err + ki * integralErr + kd * dErr;
+      // Retour d'état léger sur position et vitesse du chariot pour limiter la dérive
+      const kx = 3.0;
+      const kv = 4.5;
+      const uCart = kx * (0.0 - s.x) + kv * (0.0 - s.xDot);
+
+      return clamp(uAngle + uCart, -params.fMax, params.fMax);
+    }
+
+    function derivatives(s, fTotal) {
+      const sinT = Math.sin(s.th);
+      const cosT = Math.cos(s.th);
+      const mTotal = params.M + params.m;
+      const iEff = params.I + params.m * params.l * params.l;
+
+      const a11 = mTotal;
+      const a12 = params.m * params.l * cosT;
+      const rhs1 = fTotal - params.b * s.xDot + params.m * params.l * s.thDot * s.thDot * sinT;
+
+      const a21 = params.m * params.l * cosT;
+      const a22 = iEff;
+      const rhs2 = params.m * params.g * params.l * sinT;
+
+      const det = a11 * a22 - a12 * a21;
+      const xDDot = (rhs1 * a22 - a12 * rhs2) / det;
+      const thDDot = (a11 * rhs2 - rhs1 * a21) / det;
+
+      return { x: s.xDot, xDot: xDDot, th: s.thDot, thDot: thDDot };
+    }
+
+    function addScaled(a, b, k) {
+      return {
+        x: a.x + b.x * k,
+        xDot: a.xDot + b.xDot * k,
+        th: a.th + b.th * k,
+        thDot: a.thDot + b.thDot * k
+      };
+    }
+
+    function rk4Step(s, fTotal, dt) {
+      const k1 = derivatives(s, fTotal);
+      const k2 = derivatives(addScaled(s, k1, 0.5 * dt), fTotal);
+      const k3 = derivatives(addScaled(s, k2, 0.5 * dt), fTotal);
+      const k4 = derivatives(addScaled(s, k3, dt), fTotal);
+
+      return {
+        x: s.x + (dt / 6.0) * (k1.x + 2 * k2.x + 2 * k3.x + k4.x),
+        xDot: s.xDot + (dt / 6.0) * (k1.xDot + 2 * k2.xDot + 2 * k3.xDot + k4.xDot),
+        th: s.th + (dt / 6.0) * (k1.th + 2 * k2.th + 2 * k3.th + k4.th),
+        thDot: s.thDot + (dt / 6.0) * (k1.thDot + 2 * k2.thDot + 2 * k3.thDot + k4.thDot)
+      };
+    }
+
+    function stepPhysics(frameDt) {
+      const clampedFrame = Math.min(frameDt, 0.05);
+      const dt = 0.002;
+      const subSteps = Math.max(1, Math.round(clampedFrame / dt));
+
+      for (let i = 0; i < subSteps; i++) {
+        const u = computeControl(state, dt);
+        lastU = u;
+
+        let fDist = 0.0;
+        if (impulseTimer > 0) {
+          fDist = impulseForce;
+          impulseTimer -= dt;
+        }
+
+        state = rk4Step(state, u + fDist, dt);
+        simTime += dt;
+
+        if (state.x > params.xMax) {
+          state.x = params.xMax;
+          state.xDot = 0;
+        } else if (state.x < -params.xMax) {
+          state.x = -params.xMax;
+          state.xDot = 0;
+        }
+      }
+
+      history.push(((state.th * 180) / Math.PI));
+      if (history.length > maxHistory) history.shift();
+    }
+
+    function drawSimulation() {
+      const w = simCanvas.width;
+      const h = simCanvas.height;
+      simCtx.clearRect(0, 0, w, h);
+
+      const railY = h * 0.72;
+      const centerX = w * 0.5;
+      const pxPerMeter = 135;
+
+      // Axe vertical de référence (theta = 0)
+      simCtx.save();
+      simCtx.setLineDash([5, 5]);
+      simCtx.strokeStyle = "#475569";
+      simCtx.lineWidth = 1;
+      simCtx.beginPath();
+      simCtx.moveTo(centerX, 30);
+      simCtx.lineTo(centerX, railY + 20);
+      simCtx.stroke();
+      simCtx.restore();
+
+      // Rail de guidage
+      simCtx.strokeStyle = "#64748b";
+      simCtx.lineWidth = 4;
+      simCtx.beginPath();
+      simCtx.moveTo(40, railY);
+      simCtx.lineTo(w - 40, railY);
+      simCtx.stroke();
+
+      const cartPxX = centerX + state.x * pxPerMeter;
+      const cartW = 76;
+      const cartH = 34;
+
+      // Chariot
+      simCtx.fillStyle = "#38bdf8";
+      simCtx.beginPath();
+      simCtx.roundRect(cartPxX - cartW / 2, railY - cartH - 6, cartW, cartH, 6);
+      simCtx.fill();
+
+      // Roues
+      [-22, 22].forEach(dx => {
+        simCtx.fillStyle = "#e2e8f0";
+        simCtx.beginPath();
+        simCtx.arc(cartPxX + dx, railY - 4, 6, 0, Math.PI * 2);
+        simCtx.fill();
+      });
+
+      // Extrémité du pendule (theta = 0 vers le haut)
+      const pivotX = cartPxX;
+      const pivotY = railY - cartH - 6;
+      const poleVisualLen = params.l * pxPerMeter * 2.1;
+      const tipX = pivotX + poleVisualLen * Math.sin(state.th);
+      const tipY = pivotY - poleVisualLen * Math.cos(state.th);
+
+      // Tige du pendule
+      simCtx.strokeStyle = "#f8fafc";
+      simCtx.lineWidth = 6;
+      simCtx.lineCap = "round";
+      simCtx.beginPath();
+      simCtx.moveTo(pivotX, pivotY);
+      simCtx.lineTo(tipX, tipY);
+      simCtx.stroke();
+
+      // Masse ponctuelle en tête du pendule
+      simCtx.fillStyle = Math.abs(state.th) > 0.6 ? "#f43f5e" : "#22c55e";
+      simCtx.beginPath();
+      simCtx.arc(tipX, tipY, 12, 0, Math.PI * 2);
+      simCtx.fill();
+
+      // Articulation pivot
+      simCtx.fillStyle = "#0f172a";
+      simCtx.beginPath();
+      simCtx.arc(pivotX, pivotY, 5, 0, Math.PI * 2);
+      simCtx.fill();
+
+      // Vecteur d'effort de commande u
+      if (Math.abs(lastU) > 0.2) {
+        const arrowLen = clamp(lastU * 2.2, -90, 90);
+        const ay = railY - cartH / 2 - 6;
+        simCtx.strokeStyle = "#f59e0b";
+        simCtx.lineWidth = 3;
+        simCtx.beginPath();
+        simCtx.moveTo(cartPxX, ay);
+        simCtx.lineTo(cartPxX + arrowLen, ay);
+        simCtx.stroke();
+
+        const dir = arrowLen >= 0 ? 1 : -1;
+        simCtx.fillStyle = "#f59e0b";
+        simCtx.beginPath();
+        simCtx.moveTo(cartPxX + arrowLen, ay);
+        simCtx.lineTo(cartPxX + arrowLen - dir * 8, ay - 5);
+        simCtx.lineTo(cartPxX + arrowLen - dir * 8, ay + 5);
+        simCtx.closePath();
+        simCtx.fill();
+      }
+    }
+
+    function drawPlot() {
+      const w = plotCanvas.width;
+      const h = plotCanvas.height;
+      plotCtx.clearRect(0, 0, w, h);
+
+      const midY = h / 2;
+      plotCtx.strokeStyle = "#334155";
+      plotCtx.lineWidth = 1;
+      plotCtx.beginPath();
+      plotCtx.moveTo(0, midY);
+      plotCtx.lineTo(w, midY);
+      plotCtx.stroke();
+
+      if (history.length < 2) return;
+
+      const maxDeg = 45;
+      plotCtx.strokeStyle = "#38bdf8";
+      plotCtx.lineWidth = 2;
+      plotCtx.beginPath();
+
+      for (let i = 0; i < history.length; i++) {
+        const x = (i / (maxHistory - 1)) * w;
+        const clampedDeg = clamp(history[i], -maxDeg, maxDeg);
+        const y = midY - (clampedDeg / maxDeg) * (h * 0.44);
+        if (i === 0) plotCtx.moveTo(x, y);
+        else plotCtx.lineTo(x, y);
+      }
+      plotCtx.stroke();
+    }
+
+    function updateTelemetry() {
+      const deg = (state.th * 180) / Math.PI;
+      tVal.textContent = `${simTime.toFixed(2)} s`;
+      thVal.textContent = `${deg >= 0 ? "+" : ""}${deg.toFixed(1)}°`;
+      xVal.textContent = `${state.x >= 0 ? "+" : ""}${state.x.toFixed(2)} m`;
+      uVal.textContent = `${lastU >= 0 ? "+" : ""}${lastU.toFixed(1)} N`;
+    }
+
+    let prevTimestamp = null;
+    function loop(timestamp) {
+      if (prevTimestamp === null) prevTimestamp = timestamp;
+      const dtSec = (timestamp - prevTimestamp) / 1000;
+      prevTimestamp = timestamp;
+
+      if (!paused) {
+        stepPhysics(dtSec);
+      }
+
+      drawSimulation();
+      drawPlot();
+      updateTelemetry();
+
+      requestAnimationFrame(loop);
+    }
+
+    syncLabels();
+    requestAnimationFrame(loop);
+  </script>
+</body>
+</html>
